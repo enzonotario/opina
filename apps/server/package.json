@@ -23,7 +23,7 @@
     "better-sqlite3": "^11.10.0",
     "drizzle-orm": "^0.44.5",
     "nanoid": "^5.1.5",
-    "nuxt": "^4.5.2",
+    "nuxt": "^4.7.1",
     "nuxt-auth-utils": "^0.5.25",
     "tailwindcss": "^4.3.3",
     "valibot": "^1.1.0",
