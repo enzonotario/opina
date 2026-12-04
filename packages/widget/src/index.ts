@@ -239,12 +239,145 @@ async function loadConfig() {
   state.config = await res.json() as Config
 }
 
+const LIGHT_BG = '#ffffff'
+const LIGHT_TEXT = '#18181b'
+const DARK_BG = '#18181b'
+const DARK_TEXT = '#f4f4f5'
+
+type ThemeTarget = { root: ShadowRoot, appearance: Appearance }
+const themeTargets = new Set<ThemeTarget>()
+let themeObserver: MutationObserver | null = null
+let themeMedia: MediaQueryList | null = null
+
+function parseHex(color: string): { r: number, g: number, b: number } | null {
+  const c = color.trim().toLowerCase()
+  if (c === 'white') return { r: 255, g: 255, b: 255 }
+  if (c === 'black') return { r: 0, g: 0, b: 0 }
+  const short = /^#([0-9a-f]{3})$/.exec(c)
+  if (short) {
+    const h = short[1]!
+    return {
+      r: Number.parseInt(h[0]! + h[0], 16),
+      g: Number.parseInt(h[1]! + h[1], 16),
+      b: Number.parseInt(h[2]! + h[2], 16),
+    }
+  }
+  const full = /^#([0-9a-f]{6})$/.exec(c)
+  if (full) {
+    const h = full[1]!
+    return {
+      r: Number.parseInt(h.slice(0, 2), 16),
+      g: Number.parseInt(h.slice(2, 4), 16),
+      b: Number.parseInt(h.slice(4, 6), 16),
+    }
+  }
+  return null
+}
+
+function relativeLuminance(color: string): number | null {
+  const rgb = parseHex(color)
+  if (!rgb) return null
+  const lin = (v: number) => {
+    const s = v / 255
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
+}
+
+function isLightColor(color: string) {
+  const L = relativeLuminance(color)
+  return L != null && L > 0.6
+}
+
+function isDarkColor(color: string) {
+  const L = relativeLuminance(color)
+  return L != null && L < 0.4
+}
+
+/** Host dark mode: Tailwind/Nuxt `.dark`, data-theme, color-scheme, then prefers-color-scheme. */
+function isHostDark() {
+  if (typeof document === 'undefined') return false
+  const root = document.documentElement
+  const body = document.body
+  if (root.classList.contains('dark') || body?.classList.contains('dark')) return true
+  if (root.classList.contains('light') || body?.classList.contains('light')) return false
+  const theme = root.getAttribute('data-theme')
+    || root.getAttribute('data-color-mode')
+    || root.dataset.theme
+  if (theme === 'dark') return true
+  if (theme === 'light') return false
+  try {
+    const scheme = getComputedStyle(root).colorScheme || ''
+    if (scheme === 'dark') return true
+    if (scheme === 'light') return false
+  }
+  catch { /* ignore */ }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches
+}
+
 function themeVars(a: Appearance) {
-  const bg = a.background || '#ffffff'
+  let bg = a.background || LIGHT_BG
+  let text = a.text || LIGHT_TEXT
   const btn = a.button || '#16a34a'
-  const text = a.text || '#18181b'
   const side = a.position === 'left' ? 'left' : 'right'
-  return `--opina-bg:${bg};--opina-btn:${btn};--opina-text:${text};--opina-side:${side};`
+  let border = 'rgba(0,0,0,.12)'
+  let borderSoft = 'rgba(0,0,0,.08)'
+  let borderInput = 'rgba(0,0,0,.15)'
+  let shadow = 'rgba(0,0,0,.14)'
+  let grip = 'rgba(0,0,0,.14)'
+
+  // Light default cards follow host dark mode; explicit dark cards stay as configured.
+  if (isHostDark() && isLightColor(bg)) {
+    bg = DARK_BG
+    if (!a.text || isDarkColor(text)) text = DARK_TEXT
+    border = 'rgba(255,255,255,.14)'
+    borderSoft = 'rgba(255,255,255,.1)'
+    borderInput = 'rgba(255,255,255,.18)'
+    shadow = 'rgba(0,0,0,.45)'
+    grip = 'rgba(255,255,255,.2)'
+  }
+
+  return `--opina-bg:${bg};--opina-btn:${btn};--opina-text:${text};--opina-side:${side};--opina-border:${border};--opina-border-soft:${borderSoft};--opina-border-input:${borderInput};--opina-shadow:${shadow};--opina-grip:${grip};`
+}
+
+function applyThemeToRoot(root: ShadowRoot, a: Appearance) {
+  const vars = themeVars(a)
+  root.querySelectorAll<HTMLElement>('.wrap, .teaser').forEach((el) => {
+    el.setAttribute('style', vars)
+  })
+}
+
+function bindTheme(root: ShadowRoot, a: Appearance) {
+  for (const t of [...themeTargets]) {
+    if (t.root === root) themeTargets.delete(t)
+  }
+  themeTargets.add({ root, appearance: a })
+  ensureThemeWatch()
+}
+
+function ensureThemeWatch() {
+  if (typeof document === 'undefined') return
+  if (!themeObserver) {
+    themeObserver = new MutationObserver(() => {
+      for (const t of themeTargets) applyThemeToRoot(t.root, t.appearance)
+    })
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'data-theme', 'data-color-mode', 'style'],
+    })
+    if (document.body) {
+      themeObserver.observe(document.body, {
+        attributes: true,
+        attributeFilter: ['class', 'data-theme', 'data-color-mode'],
+      })
+    }
+  }
+  if (!themeMedia) {
+    themeMedia = window.matchMedia('(prefers-color-scheme: dark)')
+    themeMedia.addEventListener('change', () => {
+      for (const t of themeTargets) applyThemeToRoot(t.root, t.appearance)
+    })
+  }
 }
 
 function isMobileViewport() {
@@ -258,12 +391,12 @@ function css() {
 .wrap{position:fixed;bottom:16px;z-index:2147483646;max-width:360px;width:calc(100vw - 32px)}
 .wrap.right{right:16px;left:auto}
 .wrap.left{left:16px;right:auto}
-.card{background:var(--opina-bg,#fff);color:var(--opina-text,#18181b);border:1px solid rgba(0,0,0,.08);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.14);padding:16px}
+.card{background:var(--opina-bg,#fff);color:var(--opina-text,#18181b);border:1px solid var(--opina-border-soft,rgba(0,0,0,.08));border-radius:16px;box-shadow:0 12px 40px var(--opina-shadow,rgba(0,0,0,.14));padding:16px}
 .h{display:flex;justify-content:flex-end;margin-bottom:4px}
 .q{font-size:15px;font-weight:600;line-height:1.35;margin:0 0 12px}
 .x{border:0;background:transparent;color:inherit;opacity:.55;cursor:pointer;font-size:18px;line-height:1;padding:0 2px}
 .scores{display:flex;gap:6px;flex-wrap:nowrap;justify-content:space-between}
-.btn{border:1px solid rgba(0,0,0,.12);background:transparent;color:inherit;border-radius:12px;min-width:44px;height:44px;cursor:pointer;font-size:22px;line-height:1;display:flex;align-items:center;justify-content:center}
+.btn{border:1px solid var(--opina-border,rgba(0,0,0,.12));background:transparent;color:inherit;border-radius:12px;min-width:44px;height:44px;cursor:pointer;font-size:22px;line-height:1;display:flex;align-items:center;justify-content:center}
 .btn:hover,.btn:focus-visible{border-color:var(--opina-btn,#16a34a);outline:none}
 .btn.on{border-color:var(--opina-btn,#16a34a);box-shadow:0 0 0 2px color-mix(in srgb, var(--opina-btn,#16a34a) 35%, transparent)}
 .labels{display:flex;justify-content:space-between;font-size:10px;opacity:.7;margin:6px 0 12px}
@@ -272,12 +405,12 @@ function css() {
 .send:disabled{opacity:.4;cursor:not-allowed}
 .back{border:0;background:transparent;color:inherit;opacity:.7;cursor:pointer;font-size:13px}
 .follow{display:flex;flex-direction:column;gap:8px}
-.ta{width:100%;min-height:72px;resize:vertical;border-radius:10px;border:1px solid rgba(0,0,0,.15);padding:8px 10px;font:inherit;background:transparent;color:inherit}
+.ta{width:100%;min-height:72px;resize:vertical;border-radius:10px;border:1px solid var(--opina-border-input,rgba(0,0,0,.15));padding:8px 10px;font:inherit;background:transparent;color:inherit}
 .thanks{font-size:15px;font-weight:600;margin:8px 0 16px;text-align:center}
 .hp{position:absolute;left:-9999px;opacity:0;height:0;width:0}
 .teaser{position:fixed;left:0;right:0;bottom:0;z-index:2147483646;width:100%;max-width:none;padding:0}
-.teaser .card{position:relative;border-radius:14px 14px 0 0;padding:18px 12px 10px;display:flex;align-items:center;gap:6px;box-shadow:0 -6px 24px rgba(0,0,0,.14);cursor:pointer}
-.teaser .grip{width:28px;height:3px;border-radius:99px;background:rgba(0,0,0,.14);position:absolute;top:7px;left:50%;transform:translateX(-50%)}
+.teaser .card{position:relative;border-radius:14px 14px 0 0;padding:18px 12px 10px;display:flex;align-items:center;gap:6px;box-shadow:0 -6px 24px var(--opina-shadow,rgba(0,0,0,.14));cursor:pointer}
+.teaser .grip{width:28px;height:3px;border-radius:99px;background:var(--opina-grip,rgba(0,0,0,.14));position:absolute;top:7px;left:50%;transform:translateX(-50%)}
 .teaser .q{margin:0;flex:1;font-size:12px;font-weight:500;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .teaser .chev{border:0;background:transparent;color:inherit;opacity:.45;font-size:14px;padding:2px;cursor:pointer;line-height:1}
 .teaser .x{padding:2px;font-size:16px}
@@ -288,13 +421,13 @@ function css() {
 .inline-head .q{margin:0;flex:1;min-width:0}
 .logo{width:36px;height:36px;object-fit:contain;flex-shrink:0;border-radius:8px}
 .pills{display:flex;flex-wrap:wrap;gap:8px}
-.pill{border:1px solid rgba(0,0,0,.12);background:transparent;color:inherit;border-radius:999px;padding:7px 14px;cursor:pointer;font-size:13px;font-weight:500;line-height:1.2}
+.pill{border:1px solid var(--opina-border,rgba(0,0,0,.12));background:transparent;color:inherit;border-radius:999px;padding:7px 14px;cursor:pointer;font-size:13px;font-weight:500;line-height:1.2}
 .pill:hover,.pill:focus-visible{border-color:var(--opina-btn,#16a34a);outline:none}
 .pill.on{border-color:var(--opina-btn,#16a34a);background:color-mix(in srgb, var(--opina-btn,#16a34a) 12%, transparent);box-shadow:0 0 0 2px color-mix(in srgb, var(--opina-btn,#16a34a) 28%, transparent)}
 .inline .thanks{margin:4px 0;text-align:left;font-size:14px}
 @media (max-width:767px){
   .wrap:not(.teaser):not(.inline){left:0!important;right:0!important;bottom:0;width:100%;max-width:none;padding:0}
-  .wrap:not(.teaser):not(.inline) .card{border-radius:16px 16px 0 0;max-height:min(78vh,640px);overflow:auto;box-shadow:0 -8px 32px rgba(0,0,0,.16)}
+  .wrap:not(.teaser):not(.inline) .card{border-radius:16px 16px 0 0;max-height:min(78vh,640px);overflow:auto;box-shadow:0 -8px 32px var(--opina-shadow,rgba(0,0,0,.16))}
   .scores .btn{min-width:0;flex:1}
 }
 `
@@ -319,7 +452,12 @@ function clearEsc() {
 
 function hide() {
   clearEsc()
-  if (state.shadow) state.shadow.innerHTML = ''
+  if (state.shadow) {
+    for (const t of [...themeTargets]) {
+      if (t.root === state.shadow) themeTargets.delete(t)
+    }
+    state.shadow.innerHTML = ''
+  }
   emit('dismiss')
 }
 
@@ -421,6 +559,7 @@ function showThanks(survey: Survey) {
       </div>
     </div>
   `
+  bindTheme(shadow, a)
   const close = () => hide()
   shadow.querySelector('[data-x]')?.addEventListener('click', close)
   shadow.querySelector('[data-close]')?.addEventListener('click', close)
@@ -551,6 +690,7 @@ function renderHelpful(slot: HTMLElement, survey: Survey, opts?: { force?: boole
           </div>
         </div>
       `
+      bindTheme(shadow, a)
       return
     }
 
@@ -571,6 +711,7 @@ function renderHelpful(slot: HTMLElement, survey: Survey, opts?: { force?: boole
           </div>
         </div>
       `
+      bindTheme(shadow, a)
       shadow.querySelector('[data-back]')?.addEventListener('click', () => {
         step = 'rating'
         paint()
@@ -599,6 +740,7 @@ function renderHelpful(slot: HTMLElement, survey: Survey, opts?: { force?: boole
         </div>
       </div>
     `
+    bindTheme(shadow, a)
     const pills = shadow.querySelector('[data-pills]')!
     for (const item of helpfulOptions(survey)) {
       const b = document.createElement('button')
@@ -700,6 +842,7 @@ function render(survey: Survey, opts?: { startCollapsed?: boolean, force?: boole
       markFrequency(survey, 'dismiss')
       hide()
     })
+    bindTheme(shadow, a)
     ;(shadow.querySelector('[data-teaser]') as HTMLElement | null)?.focus()
   }
 
@@ -727,6 +870,7 @@ function render(survey: Survey, opts?: { startCollapsed?: boolean, force?: boole
           </div>
         </div>
       `
+      bindTheme(shadow, a)
       bindChrome()
       shadow.querySelector('[data-back]')?.addEventListener('click', () => {
         step = 'rating'
@@ -761,6 +905,7 @@ function render(survey: Survey, opts?: { startCollapsed?: boolean, force?: boole
         </div>
       </div>
     `
+    bindTheme(shadow, a)
     bindChrome()
     const scores = shadow.querySelector('[data-scores]')!
     const nextBtn = shadow.querySelector<HTMLButtonElement>('[data-next]')!
