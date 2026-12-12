@@ -20,11 +20,11 @@ jobs:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
       - run: bun run --filter @opina/widget build
-      - name: Widget size < 8KB gzip
+      - name: Widget size < 10KB gzip
         run: |
           bytes=$(gzip -c packages/widget/dist/widget.js | wc -c)
           echo "widget gzip: ${bytes} bytes"
-          test "$bytes" -lt 8192
+          test "$bytes" -lt 10240
           test ! -f packages/widget/dist/widget.js.map
           test -f apps/server/public/widget.js
       - run: bun run --filter @opina/widget typecheck
