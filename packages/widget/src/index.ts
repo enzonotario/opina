@@ -45,6 +45,12 @@ type Config = {
 type ShowOptions = {
   force?: boolean
   expanded?: boolean
+  /**
+   * Anchor for popover placement (footer “Dejá tu opinión”, data-opina, …).
+   * Accepts an Element, a click Event, or a CSS selector.
+   * Prefer above the trigger; flips below when there is not enough space.
+   */
+  anchor?: Element | Event | string | null
 }
 
 type OpinaApi = {
@@ -84,6 +90,8 @@ const state = {
   armed: new Set<string>(),
   mountedSlots: new Set<string>(),
   escHandler: null as ((ev: KeyboardEvent) => void) | null,
+  anchor: null as HTMLElement | null,
+  popoverReposition: null as (() => void) | null,
 }
 
 function emit(event: string, payload?: unknown) {
@@ -340,10 +348,20 @@ function themeVars(a: Appearance) {
   return `--opina-bg:${bg};--opina-btn:${btn};--opina-text:${text};--opina-side:${side};--opina-border:${border};--opina-border-soft:${borderSoft};--opina-border-input:${borderInput};--opina-shadow:${shadow};--opina-grip:${grip};`
 }
 
+function applyCssVars(el: HTMLElement, vars: string) {
+  for (const part of vars.split(';')) {
+    const trimmed = part.trim()
+    if (!trimmed) continue
+    const i = trimmed.indexOf(':')
+    if (i < 0) continue
+    el.style.setProperty(trimmed.slice(0, i).trim(), trimmed.slice(i + 1).trim())
+  }
+}
+
 function applyThemeToRoot(root: ShadowRoot, a: Appearance) {
   const vars = themeVars(a)
   root.querySelectorAll<HTMLElement>('.wrap, .teaser').forEach((el) => {
-    el.setAttribute('style', vars)
+    applyCssVars(el, vars)
   })
 }
 
@@ -384,6 +402,84 @@ function isMobileViewport() {
   return window.innerWidth < 768
 }
 
+function resolveAnchor(anchor?: Element | Event | string | null): HTMLElement | null {
+  if (!anchor) return null
+  if (typeof anchor === 'string') {
+    return document.querySelector(anchor)
+  }
+  if (typeof Event !== 'undefined' && anchor instanceof Event) {
+    const t = anchor.target
+    if (t instanceof Element) {
+      return (t.closest('button, [role="button"], [data-opina], a') as HTMLElement | null)
+        || (t as HTMLElement)
+    }
+    return null
+  }
+  if (anchor instanceof Element) return anchor as HTMLElement
+  return null
+}
+
+function clearPopoverWatch() {
+  if (state.popoverReposition) {
+    window.removeEventListener('scroll', state.popoverReposition, true)
+    window.removeEventListener('resize', state.popoverReposition)
+    state.popoverReposition = null
+  }
+}
+
+function clearPopover() {
+  clearPopoverWatch()
+  state.anchor = null
+}
+
+function positionPopover(wrap: HTMLElement, anchor: HTMLElement) {
+  const gap = 10
+  const pad = 8
+  const rect = anchor.getBoundingClientRect()
+  wrap.style.visibility = 'hidden'
+  wrap.style.top = '0px'
+  wrap.style.left = '0px'
+  wrap.style.right = 'auto'
+  wrap.style.bottom = 'auto'
+  const size = wrap.getBoundingClientRect()
+  const w = size.width || Math.min(360, window.innerWidth - pad * 2)
+  const h = size.height || 180
+  const spaceAbove = rect.top - pad
+  const spaceBelow = window.innerHeight - rect.bottom - pad
+  const placeAbove = spaceAbove >= h + gap || (spaceAbove >= spaceBelow && spaceAbove > gap)
+  let top = placeAbove ? rect.top - h - gap : rect.bottom + gap
+  let left = rect.left + rect.width / 2 - w / 2
+  left = Math.max(pad, Math.min(left, window.innerWidth - w - pad))
+  top = Math.max(pad, Math.min(top, window.innerHeight - h - pad))
+  wrap.style.top = `${Math.round(top)}px`
+  wrap.style.left = `${Math.round(left)}px`
+  wrap.style.visibility = ''
+  wrap.dataset.placement = placeAbove ? 'top' : 'bottom'
+  const arrowX = rect.left + rect.width / 2 - left
+  wrap.style.setProperty(
+    '--opina-arrow-x',
+    `${Math.round(Math.max(16, Math.min(arrowX, w - 16)))}px`,
+  )
+}
+
+function bindPopover(wrap: HTMLElement | null, anchor: HTMLElement | null) {
+  clearPopoverWatch()
+  if (!wrap || !anchor) {
+    state.anchor = null
+    return
+  }
+  state.anchor = anchor
+  const reposition = () => {
+    if (!state.anchor || !document.contains(state.anchor)) return
+    const el = state.shadow?.querySelector<HTMLElement>('.wrap.popover')
+    if (el) positionPopover(el, state.anchor)
+  }
+  state.popoverReposition = reposition
+  requestAnimationFrame(reposition)
+  window.addEventListener('scroll', reposition, true)
+  window.addEventListener('resize', reposition)
+}
+
 function css() {
   return `
 :host{all:initial}
@@ -391,6 +487,12 @@ function css() {
 .wrap{position:fixed;bottom:16px;z-index:2147483646;max-width:360px;width:calc(100vw - 32px)}
 .wrap.right{right:16px;left:auto}
 .wrap.left{left:16px;right:auto}
+.wrap.popover{bottom:auto;right:auto;left:0;top:0;width:min(360px,calc(100vw - 16px));max-width:min(360px,calc(100vw - 16px))}
+.wrap.popover .card{position:relative}
+.wrap.popover .card::before{content:'';position:absolute;width:12px;height:12px;background:var(--opina-bg,#fff);border:1px solid var(--opina-border-soft,rgba(0,0,0,.08));transform:rotate(45deg);left:var(--opina-arrow-x,50%);margin-left:-6px;box-sizing:border-box;z-index:0}
+.wrap.popover[data-placement="top"] .card::before{bottom:-7px;border-top:0;border-left:0}
+.wrap.popover[data-placement="bottom"] .card::before{top:-7px;border-bottom:0;border-right:0}
+.wrap.popover .card>*{position:relative;z-index:1}
 .card{background:var(--opina-bg,#fff);color:var(--opina-text,#18181b);border:1px solid var(--opina-border-soft,rgba(0,0,0,.08));border-radius:16px;box-shadow:0 12px 40px var(--opina-shadow,rgba(0,0,0,.14));padding:16px}
 .h{display:flex;justify-content:flex-end;margin-bottom:4px}
 .q{font-size:15px;font-weight:600;line-height:1.35;margin:0 0 12px}
@@ -426,8 +528,8 @@ function css() {
 .pill.on{border-color:var(--opina-btn,#16a34a);background:color-mix(in srgb, var(--opina-btn,#16a34a) 12%, transparent);box-shadow:0 0 0 2px color-mix(in srgb, var(--opina-btn,#16a34a) 28%, transparent)}
 .inline .thanks{margin:4px 0;text-align:left;font-size:14px}
 @media (max-width:767px){
-  .wrap:not(.teaser):not(.inline){left:0!important;right:0!important;bottom:0;width:100%;max-width:none;padding:0}
-  .wrap:not(.teaser):not(.inline) .card{border-radius:16px 16px 0 0;max-height:min(78vh,640px);overflow:auto;box-shadow:0 -8px 32px var(--opina-shadow,rgba(0,0,0,.16))}
+  .wrap:not(.teaser):not(.inline):not(.popover){left:0!important;right:0!important;bottom:0;width:100%;max-width:none;padding:0}
+  .wrap:not(.teaser):not(.inline):not(.popover) .card{border-radius:16px 16px 0 0;max-height:min(78vh,640px);overflow:auto;box-shadow:0 -8px 32px var(--opina-shadow,rgba(0,0,0,.16))}
   .scores .btn{min-width:0;flex:1}
 }
 `
@@ -452,6 +554,7 @@ function clearEsc() {
 
 function hide() {
   clearEsc()
+  clearPopover()
   if (state.shadow) {
     for (const t of [...themeTargets]) {
       if (t.root === state.shadow) themeTargets.delete(t)
@@ -548,10 +651,12 @@ function showThanks(survey: Survey) {
   const shadow = state.shadow!
   const a = survey.appearance || {}
   const side = a.position === 'left' ? 'left' : 'right'
+  const anchor = state.anchor
+  const wrapClass = anchor ? 'wrap popover' : `wrap ${side}`
   const msg = t(survey.thanks, t({ es: '¡Gracias por tus comentarios!', en: 'Thanks for your feedback!' }, 'Thanks!'))
   shadow.innerHTML = `
     <style>${css()}</style>
-    <div class="wrap ${side}" style="${themeVars(a)}">
+    <div class="${wrapClass}" style="${themeVars(a)}">
       <div class="card" role="dialog" aria-label="Thanks">
         <div class="h"><button class="x" type="button" aria-label="Close" data-x>×</button></div>
         <p class="thanks">${escapeHtml(msg)}</p>
@@ -560,6 +665,7 @@ function showThanks(survey: Survey) {
     </div>
   `
   bindTheme(shadow, a)
+  if (anchor) bindPopover(shadow.querySelector<HTMLElement>('.wrap.popover'), anchor)
   const close = () => hide()
   shadow.querySelector('[data-x]')?.addEventListener('click', close)
   shadow.querySelector('[data-close]')?.addEventListener('click', close)
@@ -784,7 +890,7 @@ function watchHelpfulSlots() {
   obs.observe(document.documentElement, { childList: true, subtree: true })
 }
 
-function render(survey: Survey, opts?: { startCollapsed?: boolean, force?: boolean }) {
+function render(survey: Survey, opts?: { startCollapsed?: boolean, force?: boolean, anchor?: HTMLElement | null }) {
   if (survey.type === 'helpful') {
     const id = survey.id
     const slot = document.querySelector<HTMLElement>(`[data-opina-slot="${id}"]`)
@@ -797,6 +903,8 @@ function render(survey: Survey, opts?: { startCollapsed?: boolean, force?: boole
   const shadow = state.shadow!
   const a = survey.appearance || {}
   const side = a.position === 'left' ? 'left' : 'right'
+  const anchor = opts?.anchor || null
+  const wrapClass = anchor ? 'wrap popover' : `wrap ${side}`
   const question = t(survey.question, 'How was this page?')
   const follow = survey.followUp ? t(survey.followUp, '') : ''
   const hasFollow = Boolean(follow)
@@ -804,7 +912,13 @@ function render(survey: Survey, opts?: { startCollapsed?: boolean, force?: boole
 
   let chosen: number | null = null
   let step: 'rating' | 'comment' = 'rating'
-  let collapsed = Boolean(opts?.startCollapsed && isMobileViewport())
+  // Anchored opens always expand; teaser would detach from the trigger.
+  let collapsed = Boolean(!anchor && opts?.startCollapsed && isMobileViewport())
+
+  const afterPaint = () => {
+    bindTheme(shadow, a)
+    if (anchor) bindPopover(shadow.querySelector<HTMLElement>('.wrap.popover'), anchor)
+  }
 
   const paintTeaser = () => {
     shadow.innerHTML = `
@@ -855,7 +969,7 @@ function render(survey: Survey, opts?: { startCollapsed?: boolean, force?: boole
     if (step === 'comment') {
       shadow.innerHTML = `
         <style>${css()}</style>
-        <div class="wrap ${side}" style="${themeVars(a)}">
+        <div class="${wrapClass}" style="${themeVars(a)}">
           <div class="card" role="dialog" aria-modal="true" aria-label="Feedback">
             <div class="h"><button class="x" type="button" aria-label="Close" data-x>×</button></div>
             <p class="q">${escapeHtml(follow)}</p>
@@ -870,7 +984,7 @@ function render(survey: Survey, opts?: { startCollapsed?: boolean, force?: boole
           </div>
         </div>
       `
-      bindTheme(shadow, a)
+      afterPaint()
       bindChrome()
       shadow.querySelector('[data-back]')?.addEventListener('click', () => {
         step = 'rating'
@@ -892,7 +1006,7 @@ function render(survey: Survey, opts?: { startCollapsed?: boolean, force?: boole
 
     shadow.innerHTML = `
       <style>${css()}</style>
-      <div class="wrap ${side}" style="${themeVars(a)}">
+      <div class="${wrapClass}" style="${themeVars(a)}">
         <div class="card" role="dialog" aria-modal="true" aria-label="Feedback">
           <div class="h"><button class="x" type="button" aria-label="Close" data-x>×</button></div>
           <p class="q" id="opina-q">${escapeHtml(question)}</p>
@@ -905,7 +1019,7 @@ function render(survey: Survey, opts?: { startCollapsed?: boolean, force?: boole
         </div>
       </div>
     `
-    bindTheme(shadow, a)
+    afterPaint()
     bindChrome()
     const scores = shadow.querySelector('[data-scores]')!
     const nextBtn = shadow.querySelector<HTMLButtonElement>('[data-next]')!
@@ -988,7 +1102,8 @@ function show(surveyId?: string, opts?: ShowOptions) {
       return
     }
     const startCollapsed = !opts?.force && !opts?.expanded
-    render(survey, { startCollapsed, force: opts?.force })
+    const anchor = resolveAnchor(opts?.anchor ?? null)
+    render(survey, { startCollapsed, force: opts?.force, anchor })
   })
 }
 
@@ -1083,7 +1198,7 @@ function boot() {
     if (!el) return
     ev.preventDefault()
     const id = el.getAttribute('data-opina') || undefined
-    show(id === '' ? undefined : id, { force: true, expanded: true })
+    show(id === '' ? undefined : id, { force: true, expanded: true, anchor: el })
   })
 
   quietAsync(async () => {

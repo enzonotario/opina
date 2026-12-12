@@ -32,3 +32,14 @@ npm i @opina/widget
 ```
 
 Built files are in `dist/widget.js` and `dist/capture.js`.
+
+## Popover (footer trigger)
+
+Pass an `anchor` so CSAT opens next to the clicked control (above when possible, below if needed):
+
+```js
+Opina.show(surveyId, { anchor: event })
+// or: { anchor: buttonEl } / { anchor: '#feedback-btn' }
+```
+
+`[data-opina]` clicks use the trigger as anchor automatically.
