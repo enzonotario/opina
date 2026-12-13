@@ -1,5 +1,5 @@
 import { and, desc, eq, gte, inArray, isNotNull, lte, sql } from 'drizzle-orm'
-import { responses } from '../db/schema'
+import { projects, responses } from '../db/schema'
 import { useDb } from '../db/client'
 import { getProjectOrThrow } from './projects'
 import { deleteScreenshot } from './screenshots'
@@ -128,6 +128,31 @@ export function getResponse(projectId: string, responseId: string): ResponseDto 
     throw createError({ statusCode: 404, statusMessage: 'Response not found' })
   }
   return toResponseDto(row)
+}
+
+export type ResponseLookupDto = ResponseDto & {
+  projectName: string
+}
+
+/** Lookup a response by primary key across all projects (admin search). */
+export function findResponseById(responseId: string): ResponseLookupDto {
+  const row = useDb()
+    .select({
+      response: responses,
+      projectName: projects.name,
+    })
+    .from(responses)
+    .innerJoin(projects, eq(responses.projectId, projects.id))
+    .where(eq(responses.id, responseId))
+    .get()
+
+  if (!row) {
+    throw createError({ statusCode: 404, statusMessage: 'Response not found' })
+  }
+  return {
+    ...toResponseDto(row.response),
+    projectName: row.projectName,
+  }
 }
 
 export function listResponses(projectId: string, filters: ResponseFilters = {}) {

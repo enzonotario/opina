@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import type { NavigationMenuItem } from '@nuxt/ui'
+import type { CommandPaletteItem, NavigationMenuItem } from '@nuxt/ui'
+import { refDebounced } from '@vueuse/core'
+import { parseResponseId } from '#shared/ids'
 
 const open = ref(false)
+const searchTerm = ref('')
+const searchTermDebounced = refDebounced(searchTerm, 200)
 
 useDashboard()
 
@@ -60,16 +64,77 @@ const projectLinks = computed(() => {
 
 const links = computed(() => inProject.value ? projectLinks.value : orgLinks.value)
 
-const groups = computed(() => [{
-  id: 'links',
-  label: 'Go to',
-  items: [
-    ...links.value.flat(),
-    ...(inProject.value
-      ? [{ label: 'Home', icon: 'i-lucide-arrow-left', to: '/' }]
-      : []),
-  ],
-}])
+type ResponseLookup = {
+  id: string
+  projectId: string
+  projectName: string
+  comment: string | null
+  urlPath: string
+}
+
+const responseId = computed(() => parseResponseId(searchTermDebounced.value))
+
+const responseHit = ref<ResponseLookup | null>(null)
+const responseLoading = ref(false)
+
+watch(responseId, async (id, _prev, onCleanup) => {
+  if (!id) {
+    responseHit.value = null
+    responseLoading.value = false
+    return
+  }
+
+  let cancelled = false
+  onCleanup(() => {
+    cancelled = true
+  })
+  responseLoading.value = true
+  try {
+    const hit = await $fetch<ResponseLookup>(`/api/admin/responses/${id}`)
+    if (!cancelled) responseHit.value = hit
+  } catch {
+    if (!cancelled) responseHit.value = null
+  } finally {
+    if (!cancelled) responseLoading.value = false
+  }
+})
+
+const responseItems = computed(() => {
+  const hit = responseHit.value
+  if (!hit || !responseId.value || hit.id !== responseId.value) return [] as CommandPaletteItem[]
+  const snippet = hit.comment?.trim() || hit.urlPath
+  return [{
+    id: hit.id,
+    label: hit.id,
+    suffix: hit.projectName,
+    description: snippet || undefined,
+    icon: 'i-lucide-message-square-text',
+    to: `/projects/${hit.projectId}/responses?response=${encodeURIComponent(hit.id)}`,
+  }] satisfies CommandPaletteItem[]
+})
+
+const groups = computed(() => {
+  const next = []
+  if (responseItems.value.length) {
+    next.push({
+      id: 'responses',
+      label: 'Responses',
+      items: responseItems.value,
+      ignoreFilter: true,
+    })
+  }
+  next.push({
+    id: 'links',
+    label: 'Go to',
+    items: [
+      ...links.value.flat(),
+      ...(inProject.value
+        ? [{ label: 'Home', icon: 'i-lucide-arrow-left', to: '/' }]
+        : []),
+    ],
+  })
+  return next
+})
 </script>
 
 <template>
@@ -161,7 +226,12 @@ const groups = computed(() => [{
       </template>
     </UDashboardSidebar>
 
-    <UDashboardSearch :groups="groups" />
+    <UDashboardSearch
+      v-model:search-term="searchTerm"
+      :groups="groups"
+      :loading="responseLoading"
+      placeholder="Search pages or rsp_…"
+    />
 
     <slot />
   </UDashboardGroup>
