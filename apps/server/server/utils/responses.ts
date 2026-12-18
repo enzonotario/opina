@@ -157,7 +157,8 @@ export function findResponseById(responseId: string): ResponseLookupDto {
 
 export function listResponses(projectId: string, filters: ResponseFilters = {}) {
   getProjectOrThrow(projectId)
-  const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200)
+  // Admin/MCP list UIs stay small; export may request up to 10_000.
+  const limit = Math.min(Math.max(filters.limit ?? 50, 1), 10_000)
   const offset = Math.max(filters.offset ?? 0, 0)
 
   const conditions = [eq(responses.projectId, projectId)]
@@ -253,7 +254,8 @@ export function deleteResponse(projectId: string, responseId: string) {
 }
 
 export function exportResponses(projectId: string, format: 'csv' | 'json', filters: ResponseFilters = {}) {
-  const data = listResponses(projectId, { ...filters, limit: 10_000, offset: 0 })
+  const limit = Math.min(Math.max(filters.limit ?? 10_000, 1), 10_000)
+  const data = listResponses(projectId, { ...filters, limit, offset: 0 })
   if (format === 'json') {
     return {
       contentType: 'application/json; charset=utf-8',

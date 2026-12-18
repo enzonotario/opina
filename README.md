@@ -70,6 +70,25 @@ make demo   # http://localhost:3001
 
 Allow `http://localhost:3001` (and optionally `http://127.0.0.1:3001`) on the project origins.
 
+## MCP (remote agents)
+
+Endpoint: `POST/GET https://<your-host>/mcp` with `Authorization: Bearer opina_pat_…`.
+
+Mint tokens in **Instance → MCP access** (session auth only — PATs are never created/revoked over MCP).
+
+| Tool | Purpose |
+| --- | --- |
+| `list_projects` / `get_project` / `create_project` / `update_project` | Projects |
+| `rotate_project_key` / `delete_project` | Destructive; require `confirm: true` |
+| `list_surveys` / `get_survey` / `create_survey` / `update_survey` / `delete_survey` | Surveys (incl. page-feedback `helpful` + `data-opina-slot`) |
+| `list_responses` / `get_response` / `find_response` / `update_response` / `delete_response` | Responses (screenshots as metadata, not binary) |
+| `export_responses` / `import_responses` / `get_import_job` | Export text (≤512KiB / 2k rows) + CSV import |
+| `get_project_stats` / `get_instance_stats` | Stats windows (1–365 days) |
+| `list_webhooks` / `create_webhook` / `update_webhook` / `delete_webhook` | Outbound webhooks |
+| `resolve_favicon` / `get_backup_status` | Helpers (backup **status** only) |
+
+**Not exposed over MCP (by design):** create/revoke PATs, run backup (DB exfiltration), login/logout/setup/session. Manage those in the admin UI.
+
 ## Production deploy
 
 1. Set a strong `NUXT_SESSION_PASSWORD` (32+ random chars) and HTTPS `NUXT_PUBLIC_URL`.
