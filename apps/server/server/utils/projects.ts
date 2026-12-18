@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm'
-import type { ProjectDto } from '../../shared/projects'
+import type { ProjectDto, ProjectUpdate } from '../../shared/projects'
 import { projects, surveys } from '../db/schema'
 import { useDb } from '../db/client'
 import { createId } from './ids'
@@ -125,6 +125,46 @@ export function listProjects() {
     .all()
     .map(toProjectDto)
     .sort((a, b) => b.createdAt - a.createdAt)
+}
+
+export function updateProject(id: string, body: ProjectUpdate): ProjectDto {
+  const existing = getProjectOrThrow(id)
+  const patch: Partial<typeof projects.$inferInsert> = {
+    updatedAt: Date.now(),
+  }
+
+  if (body.name !== undefined) patch.name = body.name
+  if (body.allowedOrigins !== undefined) {
+    patch.allowedOrigins = JSON.stringify(body.allowedOrigins)
+  }
+  if (body.homepage !== undefined) patch.homepage = body.homepage || null
+  if (body.logoUrl !== undefined) patch.logoUrl = body.logoUrl || null
+  if (body.settings !== undefined) {
+    patch.settings = JSON.stringify({
+      ...parseJsonObject(existing.settings || '{}'),
+      ...body.settings,
+    })
+  }
+
+  useDb()
+    .update(projects)
+    .set(patch)
+    .where(eq(projects.id, id))
+    .run()
+
+  return toProjectDto(getProjectOrThrow(id))
+}
+
+/** Mint a new publicKey; existing embeds must update data-key. */
+export function rotateProjectKey(id: string): ProjectDto {
+  getProjectOrThrow(id)
+  const publicKey = createId('pk')
+  useDb()
+    .update(projects)
+    .set({ publicKey, updatedAt: Date.now() })
+    .where(eq(projects.id, id))
+    .run()
+  return toProjectDto(getProjectOrThrow(id))
 }
 
 /** Cascade deletes surveys/responses/webhooks via FK onDelete. */
